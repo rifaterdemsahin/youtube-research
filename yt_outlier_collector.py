@@ -55,12 +55,53 @@ class QuotaTracker:
         self.used += units
 
 
-def api_get(endpoint, params, key, quota, cost, retries=3):
-    params = {**params, "key": key}
-    url = f"{API}/{endpoint}?{urllib.parse.urlencode(params)}"
+def resolve_auth():
+    key = os.environ.get("YOUTUBE_API_KEY")
+    if key and key.startswith("oauth:"):
+        return key[6:], True
+    if key:
+        return key, False
+
+    # Check Azure Key Vault for youtube-token
+    try:
+        import subprocess
+        cmd = ['az', 'keyvault', 'secret', 'show', '--vault-name', 'dp-kv-deliverypilot', '--name', 'youtube-token', '--query', 'value', '-o', 'tsv']
+        raw = subprocess.check_output(cmd, text=True, stderr=subprocess.DEVNULL).strip()
+        tok = json.loads(raw)
+        client_id = tok['client_id']
+        client_secret = tok['client_secret']
+        refresh_token = tok['refresh_token']
+        token_uri = tok.get('token_uri', 'https://oauth2.googleapis.com/token')
+
+        data = urllib.parse.urlencode({
+            'client_id': client_id,
+            'client_secret': client_secret,
+            'refresh_token': refresh_token,
+            'grant_type': 'refresh_token'
+        }).encode()
+        req = urllib.request.Request(token_uri, data=data, method='POST')
+        with urllib.request.urlopen(req) as resp:
+            token = json.loads(resp.read().decode())['access_token']
+            return token, True
+    except Exception:
+        pass
+
+    sys.exit("Set YOUTUBE_API_KEY first or configure Azure Key Vault youtube-token.")
+
+
+def api_get(endpoint, params, auth, quota, cost, retries=3):
+    token, is_bearer = auth
+    if is_bearer:
+        url = f"{API}/{endpoint}?{urllib.parse.urlencode(params)}"
+        req = urllib.request.Request(url)
+        req.add_header("Authorization", f"Bearer {token}")
+    else:
+        params = {**params, "key": token}
+        url = f"{API}/{endpoint}?{urllib.parse.urlencode(params)}"
+        req = urllib.request.Request(url)
     for attempt in range(retries):
         try:
-            with urllib.request.urlopen(url, timeout=30) as r:
+            with urllib.request.urlopen(req, timeout=30) as r:
                 quota.add(cost)
                 return json.loads(r.read().decode())
         except urllib.error.HTTPError as e:
@@ -83,7 +124,7 @@ def chunks(items, n=50):
         yield items[i:i + n]
 
 
-def search_videos(query, key, quota, published_after, pages, region, lang, duration, order):
+def search_videos(query, auth, quota, published_after, pages, region, lang, duration, order):
     ids, token = [], None
     for _ in range(pages):
         params = {
@@ -98,7 +139,7 @@ def search_videos(query, key, quota, published_after, pages, region, lang, durat
             params["videoDuration"] = duration
         if token:
             params["pageToken"] = token
-        data = api_get("search", params, key, quota, cost=100)
+        data = api_get("search", params, auth, quota, cost=100)
         ids += [it["id"]["videoId"] for it in data.get("items", []) if it["id"].get("videoId")]
         token = data.get("nextPageToken")
         if not token:
@@ -106,21 +147,21 @@ def search_videos(query, key, quota, published_after, pages, region, lang, durat
     return ids
 
 
-def fetch_videos(ids, key, quota):
+def fetch_videos(ids, auth, quota):
     out = {}
     for batch in chunks(ids):
         data = api_get("videos", {"part": "snippet,statistics,contentDetails",
-                                  "id": ",".join(batch)}, key, quota, cost=1)
+                                  "id": ",".join(batch)}, auth, quota, cost=1)
         for v in data.get("items", []):
             out[v["id"]] = v
     return out
 
 
-def fetch_channels(ids, key, quota):
+def fetch_channels(ids, auth, quota):
     out = {}
     for batch in chunks(ids):
         data = api_get("channels", {"part": "snippet,statistics",
-                                    "id": ",".join(batch)}, key, quota, cost=1)
+                                    "id": ",".join(batch)}, auth, quota, cost=1)
         for c in data.get("items", []):
             out[c["id"]] = c
     return out
@@ -170,9 +211,7 @@ def main():
     p.add_argument("--out", default="ai_outliers", help="output file prefix")
     args = p.parse_args()
 
-    key = os.environ.get("YOUTUBE_API_KEY")
-    if not key:
-        sys.exit("Set YOUTUBE_API_KEY first (Google Cloud -> YouTube Data API v3 -> API key).")
+    auth = resolve_auth()
 
     queries = args.queries
     if args.queries_file:
@@ -190,19 +229,19 @@ def main():
     # 1. search
     video_query = {}
     for q in queries:
-        ids = search_videos(q, key, quota, published_after, args.pages,
+        ids = search_videos(q, auth, quota, published_after, args.pages,
                             args.region, args.lang, args.duration, args.order)
         for vid in ids:
             video_query.setdefault(vid, q)
         print(f"[search] {q!r}: {len(ids)} videos (quota used ~{quota.used})")
 
     # 2. video details
-    videos = fetch_videos(list(video_query), key, quota)
+    videos = fetch_videos(list(video_query), auth, quota)
     print(f"[videos] {len(videos)} unique videos fetched")
 
     # 3. channel details
     channel_ids = list({v["snippet"]["channelId"] for v in videos.values()})
-    channels = fetch_channels(channel_ids, key, quota)
+    channels = fetch_channels(channel_ids, auth, quota)
     print(f"[channels] {len(channels)} channels fetched")
 
     # 4. score

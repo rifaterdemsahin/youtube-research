@@ -7,8 +7,11 @@
 ## 🌐 Live Deployments & Links
 
 - **🚀 Live GitHub Pages Dashboard**: [https://rifaterdemsahin.github.io/youtube-research/](https://rifaterdemsahin.github.io/youtube-research/)
+- **🎯 Live AI-Niche Outlier Scout**: [https://rifaterdemsahin.github.io/youtube-research/ai-niche-bot.html](https://rifaterdemsahin.github.io/youtube-research/ai-niche-bot.html)
+- **📋 Outlier Scout Findings Report**: [ai-niche-outliers-report.md](file:///Users/rifaterdemsahin/projects/youtube-research/ai-niche-outliers-report.md)
 - **📦 GitHub Repository**: [https://github.com/rifaterdemsahin/youtube-research](https://github.com/rifaterdemsahin/youtube-research)
 - **📄 Local Dashboard Entrypoint**: [index.html](file:///Users/rifaterdemsahin/projects/youtube-research/index.html)
+- **🎯 Local Outlier Page**: [ai-niche-bot.html](file:///Users/rifaterdemsahin/projects/youtube-research/ai-niche-bot.html)
 
 ---
 
